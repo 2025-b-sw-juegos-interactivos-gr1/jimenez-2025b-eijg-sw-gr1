@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Examen 01 - Cámara Libre Total</title>
+    <style>
+        html, body { overflow: hidden; width: 100%; height: 100%; margin: 0; padding: 0; }
+        #renderCanvas { width: 100%; height: 100%; touch-action: none; outline: none; }
+        #uiPanel {
+            position: absolute; top: 20px; left: 20px; color: white;
+            font-family: 'Segoe UI', sans-serif;
+            background: rgba(0,0,0,0.7); padding: 20px; border-radius: 15px;
+            border-left: 5px solid #ff9900; pointer-events: none; user-select: none;
+        }
+        #loading {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: white; font-size: 24px; font-family: sans-serif; background: black; padding: 20px;
+            border-radius: 10px; display: block; pointer-events: none;
+        }
+        .key { color: #ff9900; font-weight: bold; background: #333; padding: 2px 6px; border-radius: 4px; }
+        #startScreen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.7);
+            backdrop-filter: blur(15px);
+            -webkit-backdrop-filter: blur(15px);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 1000;
+        }
+        #startButton, #restartButton {
+            background: linear-gradient(45deg, #ff9900, #ff6600);
+            color: white; font-size: 32px; font-weight: bold; font-family: 'Segoe UI', sans-serif;
+            padding: 20px 60px; border: none; border-radius: 50px;
+            cursor: pointer; box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            transition: all 0.3s ease; text-transform: uppercase; letter-spacing: 2px;
+        }
+        #startButton:hover, #restartButton:hover {
+            transform: scale(1.1); box-shadow: 0 15px 40px rgba(255,153,0,0.4);
+        }
+        #restartButton {
+            margin-top: 30px; font-size: 24px; padding: 15px 40px;
+        }
+        #victoryScreen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.9); display: none; flex-direction: column;
+            align-items: center; justify-content: center; z-index: 1000;
+            animation: fadeIn 0.5s ease-in;
+        }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        #victoryScreen h1 {
+            color: #ffff00; font-size: 72px; font-weight: bold; text-shadow: 0 0 20px #ff9900;
+            margin-bottom: 20px; animation: pulse 1.5s infinite;
+        }
+        @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
+        #victoryScreen p {
+            color: white; font-size: 32px; margin: 10px 0;
+        }
+    </style>
+    <script src="https://cdn.babylonjs.com/babylon.js"></script>
+    <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+    <script src="https://cdn.babylonjs.com/gui/babylon.gui.min.js"></script>
+</head>
+<body>
+    <canvas id="renderCanvas"></canvas>
+    <div id="loading">Cargando Escena...</div>
+    
+    <div id="startScreen" style="display:none;">
+        <button id="startButton">Iniciar</button>
+    </div>
+    
+    <div id="victoryScreen">
+        <h1>🎉 ¡VICTORIA! 🎉</h1>
+        <p>¡Completaste la misión!</p>
+        <p>Has entregado los 3 ratones a la persona</p>
+        <button id="restartButton">Volver a jugar</button>
+    </div>
+    
+    <div id="uiPanel" style="display:none;">
+        <h2>🐱 Misión: Gato 3D</h2>
+        <p><span class="key">WASD</span> : Mover Gato</p>
+        <p><span class="key">FLECHAS</span> : Volar Cámara</p>
+        <p><span class="key">MOUSE</span> : Mirar</p>
+        <p><span class="key">ESPACIO</span> : Atrapar/Entregar Ratón</p>
+        <p>Estado: <span id="statusText" style="color: #ff9900;">Busca al ratón...</span></p>
+        <p>Ratones: <span id="scoreText" style="color: #ff9900; font-weight: bold;">0/3</span></p>
+    </div>
+
+    <script>
+        const canvas = document.getElementById("renderCanvas");
+        canvas.addEventListener("click", () => { canvas.focus(); });
+
+        const engine = new BABYLON.Engine(canvas, true);
+        const statusSpan = document.getElementById("statusText");
+        const scoreSpan = document.getElementById("scoreText");
+        const loadingDiv = document.getElementById("loading");
+        const uiPanel = document.getElementById("uiPanel");
+        const startScreen = document.getElementById("startScreen");
+        const startButton = document.getElementById("startButton");
+        const victoryScreen = document.getElementById("victoryScreen");
+        const restartButton = document.getElementById("restartButton");
+        
+        let juegoIniciado = false;
+        
+        function reiniciarJuego() {
+            ratonesEntregados = 0;
+            ratonEnBoca = false;
+            scoreSpan.innerText = "0/" + TOTAL_RATONES;
+            statusSpan.innerText = "Busca al ratón...";
+            statusSpan.style.color = "#ff9900";
+            if (ratonPadre) {
+                ratonPadre.setParent(null);
+                ratonPadre.position = ratonPosicionInicial.clone();
+            }
+            victoryScreen.style.display = 'none';
+            juegoIniciado = true;
+        }
+
+        let ratonEnBoca = false;
+        let inputMap = {};
+        let jugadorMesh = null;
+        let personaPadre = null;
+        let ratonPadre = null;
+        let ratonesEntregados = 0;
+        const ratonPosicionInicial = new BABYLON.Vector3(78, 0, -64.5);
+        const TOTAL_RATONES = 3;
+        
+        startButton.addEventListener('click', () => {
+            startScreen.style.display = 'none';
+            juegoIniciado = true;
+        });
+        
+        restartButton.addEventListener('click', () => {
+            reiniciarJuego();
+        }); 
+
+        const createScene = async function () {
+            const scene = new BABYLON.Scene(engine);
+            
+            // --- 1. AMBIENTE ---
+            const skybox = BABYLON.MeshBuilder.CreateBox("skyBox", {size:1000.0}, scene);
+            const skyboxMaterial = new BABYLON.StandardMaterial("skyBox", scene);
+            skyboxMaterial.backFaceCulling = false;
+            skyboxMaterial.reflectionTexture = new BABYLON.CubeTexture("https://playground.babylonjs.com/textures/skybox", scene);
+            skyboxMaterial.reflectionTexture.coordinatesMode = BABYLON.Texture.SKYBOX_MODE;
+            skyboxMaterial.diffuseColor = new BABYLON.Color3(0, 0, 0);
+            skyboxMaterial.specularColor = new BABYLON.Color3(0, 0, 0);
+            skybox.material = skyboxMaterial;
+
+            // --- 2. LUCES ---
+            const hemiLight = new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0, 1, 0), scene);
+            hemiLight.intensity = 0.6;
+
+            const dirLight = new BABYLON.DirectionalLight("dir", new BABYLON.Vector3(-1, -2, -1), scene);
+            dirLight.position = new BABYLON.Vector3(20, 60, 20);
+            dirLight.intensity = 0.8;
+            
+            const shadowGenerator = new BABYLON.ShadowGenerator(2048, dirLight);
+            shadowGenerator.useBlurExponentialShadowMap = true;
+
+            // --- 3. CÁMARA ---
+            const camera = new BABYLON.FreeCamera("camera1", new BABYLON.Vector3(39, 40.5, -77.5), scene);
+            camera.setTarget(BABYLON.Vector3.Zero());
+            camera.attachControl(canvas, true);
+            
+            // Eliminamos teclas por defecto para controlarlas manualmente
+            camera.keysUp = []; camera.keysDown = []; camera.keysLeft = []; camera.keysRight = [];
+
+            // ==========================================
+            // --- 4. CARGA DE MODELOS ---
+            // ==========================================
+
+            // A. HABITACIÓN
+            const sueloInvisible = BABYLON.MeshBuilder.CreateGround("sueloInv", {width: 100, height: 100}, scene);
+            sueloInvisible.isVisible = false; 
+            sueloInvisible.receiveShadows = true;
+
+            try {
+                const resultRoom = await BABYLON.SceneLoader.ImportMeshAsync("", "./modelos/", "habitacion.glb", scene);
+                const rootRoom = resultRoom.meshes[0];
+                rootRoom.scaling = new BABYLON.Vector3(15, 15, 15); 
+                rootRoom.position = new BABYLON.Vector3(0, 0, 0);
+                
+                resultRoom.meshes.forEach(m => { m.receiveShadows = true; });
+            } catch (e) {
+                console.log("⚠️ Usando suelo invisible (Falta habitacion.glb)");
+                sueloInvisible.isVisible = true;
+            }
+
+            // B. GATO
+            const rootJugador = new BABYLON.TransformNode("rootJugador");
+            rootJugador.position.y = 0;
+            rootJugador.position.x = 25;
+            rootJugador.position.z = -18;
+
+            try {
+                const result = await BABYLON.SceneLoader.ImportMeshAsync("", "./modelos/", "gato.obj", scene);
+                const modeloGato = result.meshes[0];
+                modeloGato.parent = rootJugador;
+                modeloGato.scaling = new BABYLON.Vector3(3, 3, 3);
+                modeloGato.position.y = 2.8;
+                modeloGato.position.x = 0;
+                modeloGato.position.z = 0;
+                modeloGato.rotation = new BABYLON.Vector3(0, Math.PI, 0); 
+                shadowGenerator.addShadowCaster(modeloGato);
+                jugadorMesh = rootJugador;
+            } catch (e) {
+                const cubo = BABYLON.MeshBuilder.CreateBox("box", {size: 2}, scene);
+                cubo.parent = rootJugador;
+                jugadorMesh = rootJugador;
+            }
+
+            // C. RATÓN
+            ratonPadre = new BABYLON.TransformNode("ratonPadre");
+            ratonPadre.position = ratonPosicionInicial.clone();
+
+            try {
+                const resultRaton = await BABYLON.SceneLoader.ImportMeshAsync("", "./modelos/", "raton.glb", scene);
+                const mallaRaton = resultRaton.meshes[0];
+                mallaRaton.parent = ratonPadre;
+                mallaRaton.scaling = new BABYLON.Vector3(0.3, 0.3, 0.3);
+                mallaRaton.position.y = 0.2; 
+                resultRaton.meshes.forEach(m => {
+                    shadowGenerator.addShadowCaster(m);
+                    m.receiveShadows = true;
+                });
+            } catch (e) {
+                const esfera = BABYLON.MeshBuilder.CreateSphere("e", {diameter:1}, scene);
+                esfera.parent = ratonPadre;
+            }
+
+            // D. PERSONA
+            personaPadre = new BABYLON.TransformNode("personaPadre");
+            personaPadre.position = new BABYLON.Vector3(0, 0, 0); 
+            personaPadre.position.x = 10;
+            personaPadre.position.z = -70;
+            personaPadre.position.y = 10.5;
+
+            try {
+                const resultPersona = await BABYLON.SceneLoader.ImportMeshAsync("", "./modelos/", "person.glb", scene);
+                const mallaPersona = resultPersona.meshes[0];
+                mallaPersona.parent = personaPadre;
+                mallaPersona.scaling = new BABYLON.Vector3(10, 10, 10);
+                mallaPersona.position.y = 0; 
+                mallaPersona.rotation = new BABYLON.Vector3(-0.15, 1, 0);
+                resultPersona.meshes.forEach(m => {
+                    shadowGenerator.addShadowCaster(m);
+                    m.receiveShadows = true;
+                });
+            } catch (e) {
+                console.log("⚠️ No se pudo cargar person.glb");
+                const cilindro = BABYLON.MeshBuilder.CreateCylinder("persona", {height: 2, diameter: 1}, scene);
+                cilindro.parent = personaPadre;
+                cilindro.position.y = 1;
+            }
+
+            loadingDiv.style.display = "none";
+            uiPanel.style.display = "block";
+            
+            // Mostrar pantalla de inicio después de cargar todo
+            setTimeout(() => {
+                startScreen.style.display = 'flex';
+            }, 100);
+
+            // ZONA DE ENTREGA
+            const zonaEntrega = BABYLON.MeshBuilder.CreateGround("zona", {width: 10, height:10}, scene);
+            const matZona = new BABYLON.StandardMaterial("matZona", scene);
+            matZona.diffuseColor = new BABYLON.Color3(0, 0, 1);
+            matZona.alpha = 0.6;
+            zonaEntrega.material = matZona;
+            zonaEntrega.position = new BABYLON.Vector3(-10, 0.02, -10);
+            zonaEntrega.receiveShadows = true;
+
+            // --- 5. LÓGICA DEL JUEGO ---
+            scene.actionManager = new BABYLON.ActionManager(scene);
+            scene.actionManager.registerAction(new BABYLON.ExecuteCodeAction(BABYLON.ActionManager.OnKeyDownTrigger, (evt) => inputMap[evt.sourceEvent.key.toLowerCase()] = true));
+            scene.actionManager.registerAction(new BABYLON.ExecuteCodeAction(BABYLON.ActionManager.OnKeyUpTrigger, (evt) => inputMap[evt.sourceEvent.key.toLowerCase()] = false));
+
+            const velGato = 0.15; 
+            const velCamara = 0.2;
+
+            scene.onBeforeRenderObservable.add(() => {
+                
+                if (!juegoIniciado) return;
+
+                // --- A. MOVER CÁMARA (TOTALMENTE LIBRE 3D) ---
+                // Obtenemos la dirección exacta hacia donde mira la cámara
+                var cameraForward = camera.getDirection(BABYLON.Vector3.Forward());
+                var cameraRight = camera.getDirection(BABYLON.Vector3.Right());
+                
+                // NOTA: Ya NO ponemos cameraForward.y = 0. 
+                // Ahora si miras abajo y pulsas adelante, vas abajo.
+                
+                cameraForward.normalize(); 
+                cameraRight.normalize();
+
+                if (inputMap["arrowup"] || inputMap["up"]) camera.position.addInPlace(cameraForward.scale(velCamara));
+                if (inputMap["arrowdown"] || inputMap["down"]) camera.position.addInPlace(cameraForward.scale(-velCamara));
+                if (inputMap["arrowleft"] || inputMap["left"]) camera.position.addInPlace(cameraRight.scale(-velCamara));
+                if (inputMap["arrowright"] || inputMap["right"]) camera.position.addInPlace(cameraRight.scale(velCamara));
+
+                // --- B. MOVER GATO ---
+                if (jugadorMesh) {
+                    let xMove = 0;
+                    let zMove = 0;
+
+                    // 1. Sumamos las intenciones de movimiento
+                    if (inputMap["w"]) zMove += 1;
+                    if (inputMap["s"]) zMove -= 1;
+                    if (inputMap["a"]) xMove -= 1;
+                    if (inputMap["d"]) xMove += 1;
+
+                    // 2. Si hay movimiento en algún eje...
+                    if (xMove !== 0 || zMove !== 0) {
+                        
+                        // CALCULAR ÁNGULO:
+                        // Math.atan2(x, z) calcula el ángulo basado en las coordenadas.
+                        // Le sumamos Math.PI porque tu modelo de gato original mira hacia "atrás"
+                        let anguloObjetivo = Math.atan2(xMove, zMove) + Math.PI;
+                        
+                        // Aplicar rotación suave (o directa)
+                        jugadorMesh.rotation.y = anguloObjetivo;
+
+                        // CALCULAR VELOCIDAD (NORMALIZADA):
+                        // Si nos movemos en diagonal (ej: 1, 1), la velocidad se suma y corre más rápido.
+                        // Dividimos por 1.41 aprox (raíz de 2) para mantener la velocidad constante.
+                        let factorVelocidad = (xMove !== 0 && zMove !== 0) ? 0.707 : 1;
+
+                        jugadorMesh.position.x += xMove * velGato * factorVelocidad;
+                        jugadorMesh.position.z += zMove * velGato * factorVelocidad;
+                    }
+                }
+
+                // --- C. ATRAPAR Y ENTREGAR RATÓN ---
+                if (inputMap[" "]) {
+                    if (!jugadorMesh || !personaPadre || !ratonPadre) return;
+                    
+                    let distRaton = BABYLON.Vector3.Distance(jugadorMesh.position, ratonPadre.absolutePosition);
+                    
+                    // Calcular distancia horizontal (solo X y Z) a la persona
+                    let distPersona = Math.sqrt(
+                        Math.pow(jugadorMesh.position.x - personaPadre.position.x, 2) + 
+                        Math.pow(jugadorMesh.position.z - personaPadre.position.z, 2)
+                    );
+
+                    if (!ratonEnBoca) {
+                        // RECOGER RATÓN
+                        if (distRaton < 4.0) {
+                            ratonPadre.setParent(jugadorMesh);
+                            ratonPadre.position = new BABYLON.Vector3(-0.4, 2.35, -3.5);
+                            ratonPadre.rotation = new BABYLON.Vector3(0, 0, -Math.PI / 2);
+                            ratonEnBoca = true;
+                            statusSpan.innerText = "¡ATRAPADO! Llévalo a la persona.";
+                            statusSpan.style.color = "#00ff00";
+                        }
+                    } else {
+                        // ENTREGAR RATÓN A LA PERSONA
+                        if (distPersona < 8) {
+                            ratonPadre.setParent(null);
+                            ratonPadre.position = ratonPosicionInicial.clone();
+                            ratonEnBoca = false;
+                            ratonesEntregados++;
+                            
+                            scoreSpan.innerText = ratonesEntregados + "/" + TOTAL_RATONES;
+                            
+                            if (ratonesEntregados >= TOTAL_RATONES) {
+                                statusSpan.innerText = "🎉 ¡VICTORIA! ¡Completaste todos los ratones!";
+                                statusSpan.style.color = "#ffff00";
+                                victoryScreen.style.display = 'flex';
+                                juegoIniciado = false;
+                            } else {
+                                statusSpan.innerText = "¡Entregado! Busca el siguiente ratón...";
+                                statusSpan.style.color = "#00ffff";
+                            }
+                        }
+                    }
+                }
+            });
+
+            return scene;
+        };
+
+        createScene().then(scene => {
+            engine.runRenderLoop(function () {
+                scene.render();
+            });
+        });
+
+        window.addEventListener("resize", function () {
+            engine.resize();
+        });
+    </script>
+</body>
+</html>

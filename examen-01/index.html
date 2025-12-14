@@ -85,10 +85,13 @@
     </div>
 
     <script>
+        // --- INICIALIZACIÓN BÁSICA ---
         const canvas = document.getElementById("renderCanvas");
         canvas.addEventListener("click", () => { canvas.focus(); });
 
+        // Crear motor BabylonJS
         const engine = new BABYLON.Engine(canvas, true);
+        // Obtener referencias a elementos UI
         const statusSpan = document.getElementById("statusText");
         const scoreSpan = document.getElementById("scoreText");
         const loadingDiv = document.getElementById("loading");
@@ -98,8 +101,10 @@
         const victoryScreen = document.getElementById("victoryScreen");
         const restartButton = document.getElementById("restartButton");
         
+        // esta variable controla si el juego está en progreso
         let juegoIniciado = false;
         
+        // Función para reiniciar el juego
         function reiniciarJuego() {
             ratonesEntregados = 0;
             ratonEnBoca = false;
@@ -114,15 +119,20 @@
             juegoIniciado = true;
         }
 
+        // --- VARIABLES GLOBALES DEL JUEGO ---
         let ratonEnBoca = false;
+        // Mapa de teclas
         let inputMap = {};
+        // Referencias a objetos del juego
         let jugadorMesh = null;
         let personaPadre = null;
         let ratonPadre = null;
         let ratonesEntregados = 0;
+        // Posición inicial del ratón
         const ratonPosicionInicial = new BABYLON.Vector3(78, 0, -64.5);
         const TOTAL_RATONES = 3;
         
+        // --- EVENTOS UI ---
         startButton.addEventListener('click', () => {
             startScreen.style.display = 'none';
             juegoIniciado = true;
@@ -132,6 +142,7 @@
             reiniciarJuego();
         }); 
 
+        // --- CREACIÓN DE LA ESCENA ---
         const createScene = async function () {
             const scene = new BABYLON.Scene(engine);
             
@@ -146,13 +157,16 @@
             skybox.material = skyboxMaterial;
 
             // --- 2. LUCES ---
+            // esto simula una luz ambiental suave
             const hemiLight = new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0, 1, 0), scene);
             hemiLight.intensity = 0.6;
 
+            // luz direccional tipo sol
             const dirLight = new BABYLON.DirectionalLight("dir", new BABYLON.Vector3(-1, -2, -1), scene);
             dirLight.position = new BABYLON.Vector3(20, 60, 20);
             dirLight.intensity = 0.8;
             
+            // Sombras
             const shadowGenerator = new BABYLON.ShadowGenerator(2048, dirLight);
             shadowGenerator.useBlurExponentialShadowMap = true;
 
@@ -173,6 +187,7 @@
             sueloInvisible.isVisible = false; 
             sueloInvisible.receiveShadows = true;
 
+            // Cargar habitación
             try {
                 const resultRoom = await BABYLON.SceneLoader.ImportMeshAsync("", "./modelos/", "habitacion.glb", scene);
                 const rootRoom = resultRoom.meshes[0];
@@ -191,6 +206,7 @@
             rootJugador.position.x = 25;
             rootJugador.position.z = -18;
 
+            // Cargar modelo de gato
             try {
                 const result = await BABYLON.SceneLoader.ImportMeshAsync("", "./modelos/", "gato.obj", scene);
                 const modeloGato = result.meshes[0];
@@ -212,6 +228,7 @@
             ratonPadre = new BABYLON.TransformNode("ratonPadre");
             ratonPadre.position = ratonPosicionInicial.clone();
 
+            // Cargar modelo de ratón
             try {
                 const resultRaton = await BABYLON.SceneLoader.ImportMeshAsync("", "./modelos/", "raton.glb", scene);
                 const mallaRaton = resultRaton.meshes[0];
@@ -234,6 +251,7 @@
             personaPadre.position.z = -70;
             personaPadre.position.y = 10.5;
 
+            // Cargar modelo de persona
             try {
                 const resultPersona = await BABYLON.SceneLoader.ImportMeshAsync("", "./modelos/", "person.glb", scene);
                 const mallaPersona = resultPersona.meshes[0];
@@ -252,6 +270,7 @@
                 cilindro.position.y = 1;
             }
 
+            // Ocultar loading y mostrar UI
             loadingDiv.style.display = "none";
             uiPanel.style.display = "block";
             
@@ -274,14 +293,30 @@
             scene.actionManager.registerAction(new BABYLON.ExecuteCodeAction(BABYLON.ActionManager.OnKeyDownTrigger, (evt) => inputMap[evt.sourceEvent.key.toLowerCase()] = true));
             scene.actionManager.registerAction(new BABYLON.ExecuteCodeAction(BABYLON.ActionManager.OnKeyUpTrigger, (evt) => inputMap[evt.sourceEvent.key.toLowerCase()] = false));
 
+            // velocidades de movimiento de gato y cámara
             const velGato = 0.15; 
             const velCamara = 0.2;
+            
+            // LÍMITES DE LA HABITACIÓN (basados en las posiciones de los objetos en escena)
+            // Cámara inicial: (39, 40.5, -77.5)
+            // Gato: (25, 0, -18)
+            // Ratón: (78, 0, -64.5)
+            // Persona: (10, 10.5, -70)
+            const limites = {
+                xMin: -10,   // Límite izquierdo
+                xMax: 85,    // Límite derecho (el ratón está en 78)
+                yMin: 1,     // Altura mínima (suelo + margen)
+                yMax: 50,    // Altura máxima (techo)
+                zMin: -85,   // Límite trasero
+                zMax: -10    // Límite frontal
+            };
 
+            // Bucle principal de actualización
             scene.onBeforeRenderObservable.add(() => {
                 
                 if (!juegoIniciado) return;
 
-                // --- A. MOVER CÁMARA (TOTALMENTE LIBRE 3D) ---
+                // --- A. MOVER CÁMARA (CON RESTRICCIONES DENTRO DE LA HABITACIÓN) ---
                 // Obtenemos la dirección exacta hacia donde mira la cámara
                 var cameraForward = camera.getDirection(BABYLON.Vector3.Forward());
                 var cameraRight = camera.getDirection(BABYLON.Vector3.Right());
@@ -291,11 +326,20 @@
                 
                 cameraForward.normalize(); 
                 cameraRight.normalize();
+                
+                // Guardamos la posición anterior por si necesitamos revertir
+                const posicionAnterior = camera.position.clone();
 
+                // si se pulsan las teclas de flechas, movemos la cámara
                 if (inputMap["arrowup"] || inputMap["up"]) camera.position.addInPlace(cameraForward.scale(velCamara));
                 if (inputMap["arrowdown"] || inputMap["down"]) camera.position.addInPlace(cameraForward.scale(-velCamara));
                 if (inputMap["arrowleft"] || inputMap["left"]) camera.position.addInPlace(cameraRight.scale(-velCamara));
                 if (inputMap["arrowright"] || inputMap["right"]) camera.position.addInPlace(cameraRight.scale(velCamara));
+                
+                // APLICAR RESTRICCIONES: La cámara no puede salir del cubo de la habitación
+                camera.position.x = Math.max(limites.xMin, Math.min(limites.xMax, camera.position.x));
+                camera.position.y = Math.max(limites.yMin, Math.min(limites.yMax, camera.position.y));
+                camera.position.z = Math.max(limites.zMin, Math.min(limites.zMax, camera.position.z));
 
                 // --- B. MOVER GATO ---
                 if (jugadorMesh) {
@@ -358,9 +402,9 @@
                             ratonPadre.position = ratonPosicionInicial.clone();
                             ratonEnBoca = false;
                             ratonesEntregados++;
-                            
+                            // Actualizar puntuación en UI
                             scoreSpan.innerText = ratonesEntregados + "/" + TOTAL_RATONES;
-                            
+                            // Comprobar si se han entregado todos los ratones
                             if (ratonesEntregados >= TOTAL_RATONES) {
                                 statusSpan.innerText = "🎉 ¡VICTORIA! ¡Completaste todos los ratones!";
                                 statusSpan.style.color = "#ffff00";
@@ -377,7 +421,7 @@
 
             return scene;
         };
-
+        
         createScene().then(scene => {
             engine.runRenderLoop(function () {
                 scene.render();

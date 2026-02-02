@@ -26,6 +26,13 @@ class GameManager {
         this.inputMap = {};
         this.obstaclePositions = []; // Posiciones de obstáculos para evitar spawns
         
+        // Sistema de juego
+        this.targetKills = 3;         // Objetivo: 3 eliminaciones
+        this.timeLimit = 30;          // 30 segundos
+        this.timeRemaining = 30;
+        this.gameOver = false;
+        this.gameWon = false;
+        
         this.init();
     }
 
@@ -33,6 +40,7 @@ class GameManager {
         this.createScene();
         this.setupInput();
         this.startGameLoop();
+        this.startTimer(); // Iniciar temporizador
         
         // Resize handling
         window.addEventListener('resize', () => {
@@ -126,7 +134,8 @@ class GameManager {
         obstacle.position = new BABYLON.Vector3(x, y, z);
         
         const obstacleMaterial = new BABYLON.StandardMaterial("obstacleMat", this.scene);
-        obstacleMaterial.diffuseColor = new BABYLON.Color3(0.6, 0.4, 0.3);
+        obstacleMaterial.diffuseTexture = new BABYLON.Texture("wood.jpg", this.scene);
+        obstacleMaterial.specularColor = new BABYLON.Color3(0.2, 0.2, 0.2);
         obstacle.material = obstacleMaterial;
         obstacle.checkCollisions = true;
         
@@ -158,12 +167,12 @@ class GameManager {
             }
             
             if (isValid) {
-                return new BABYLON.Vector3(x, 1.5, z);
+                return new BABYLON.Vector3(x, -0.1, z);
             }
         }
         
         // Si no encuentra posición válida, usar posición por defecto segura
-        return new BABYLON.Vector3(15, 1.5, 15);
+        return new BABYLON.Vector3(15, -0.1, 15);
     }
 
     setupInput() {
@@ -204,19 +213,21 @@ class GameManager {
         this.engine.runRenderLoop(() => {
             const deltaTime = this.engine.getDeltaTime() / 1000;
             
-            // Actualizar jugador
-            if (this.player) {
+            // Actualizar jugador (solo si el juego no terminó)
+            if (this.player && !this.gameOver) {
                 this.player.update(deltaTime);
             }
 
             // Actualizar balas
             for (let i = this.bullets.length - 1; i >= 0; i--) {
                 const bullet = this.bullets[i];
-                bullet.update(deltaTime);
-                
-                if (bullet.shouldDestroy) {
-                    bullet.destroy();
-                    this.bullets.splice(i, 1);
+                if (bullet) {
+                    bullet.update(deltaTime);
+                    
+                    if (bullet.shouldDestroy) {
+                        bullet.destroy();
+                        this.bullets.splice(i, 1);
+                    }
                 }
             }
 
@@ -229,30 +240,90 @@ class GameManager {
     }
 
     enemyKilled() {
+        if (this.gameOver) return;
+        
         this.score++;
         document.getElementById('score').textContent = this.score;
+        
+        // Verificar si ganó
+        if (this.score >= this.targetKills) {
+            this.winGame();
+            return;
+        }
         
         // Mostrar mensaje
         this.showMessage("¡ENEMIGO ELIMINADO!");
         
-        // Respawnear enemigo después de 2 segundos
+        // Respawnear enemigo después de 1 segundo (más rápido)
         setTimeout(() => {
-            this.enemy = new Enemy(this.scene, this);
-        }, 2000);
+            if (!this.gameOver) {
+                this.enemy = new Enemy(this.scene, this);
+            }
+        }, 1000);
     }
 
     updateEnemyHealthUI(health) {
         document.getElementById('enemyHealth').textContent = Math.max(0, health);
     }
 
-    showMessage(text) {
+    showMessage(text, className = '') {
         const messageEl = document.getElementById('message');
         messageEl.textContent = text;
+        messageEl.className = className;
         messageEl.style.display = 'block';
         
-        setTimeout(() => {
-            messageEl.style.display = 'none';
-        }, 2000);
+        if (!this.gameOver) {
+            setTimeout(() => {
+                messageEl.style.display = 'none';
+            }, 1500);
+        }
+    }
+    
+    startTimer() {
+        this.timerInterval = setInterval(() => {
+            if (this.gameOver) {
+                clearInterval(this.timerInterval);
+                return;
+            }
+            
+            this.timeRemaining--;
+            document.getElementById('timer').textContent = this.timeRemaining;
+            
+            // Cambiar color cuando queda poco tiempo
+            if (this.timeRemaining <= 10) {
+                document.getElementById('timer').style.color = '#f44336';
+            }
+            
+            if (this.timeRemaining <= 0) {
+                this.loseGame();
+            }
+        }, 1000);
+    }
+    
+    winGame() {
+        this.gameOver = true;
+        this.gameWon = true;
+        clearInterval(this.timerInterval);
+        
+        this.showMessage("¡VICTORIA!\n🏆 Completaste el objetivo", 'win');
+        
+        // Deshabilitar controles
+        if (this.player) {
+            this.player.isShooting = false;
+        }
+    }
+    
+    loseGame() {
+        this.gameOver = true;
+        this.gameWon = false;
+        clearInterval(this.timerInterval);
+        
+        this.showMessage("¡DERROTA!\n⏰ Se acabó el tiempo\nPresiona F5 para reintentar", 'lose');
+        
+        // Deshabilitar controles
+        if (this.player) {
+            this.player.isShooting = false;
+        }
     }
 }
 
@@ -324,6 +395,7 @@ class Player {
 
     shoot() {
         if (this.shootCooldown > 0) return;
+        if (this.gameManager.gameOver) return; // No disparar si el juego terminó
 
         const bullet = new Bullet(
             this.scene,
@@ -369,8 +441,8 @@ class Enemy {
                 // Posicionar el soldado en posición aleatoria
                 this.mesh.position = spawnPosition;
                 
-                // Escalar más grande (3x el tamaño original)
-                this.mesh.scaling = new BABYLON.Vector3(3, 3, 3);
+                // Escalar a tamaño apropiado
+                this.mesh.scaling = new BABYLON.Vector3(2, 2, 2);
                 
                 // Rotar 90° a la izquierda
                 this.mesh.rotation.x = Math.PI / 2;
@@ -423,6 +495,7 @@ class Enemy {
 
     takeDamage(damage) {
         if (!this.isAlive) return;
+        if (this.gameManager.gameOver) return; // No procesar daño si el juego terminó
 
         this.health -= damage;
         this.gameManager.updateEnemyHealthUI(this.health);
@@ -448,6 +521,11 @@ class Enemy {
         this.isAlive = false;
         console.log("💀 ¡ENEMIGO ELIMINADO!");
 
+        if (!this.mesh) {
+            this.gameManager.enemyKilled();
+            return;
+        }
+
         // Animación de muerte - expandir y desvanecer
         const deathAnimation = new BABYLON.Animation(
             "deathAnim",
@@ -457,17 +535,22 @@ class Enemy {
             BABYLON.Animation.ANIMATIONLOOPMODE_CONSTANT
         );
 
+        const currentScale = this.mesh.scaling.clone();
         const keys = [
-            { frame: 0, value: new BABYLON.Vector3(1, 1, 1) },
-            { frame: 15, value: new BABYLON.Vector3(1.5, 0.5, 1.5) },
+            { frame: 0, value: currentScale },
+            { frame: 15, value: new BABYLON.Vector3(currentScale.x * 1.5, currentScale.y * 0.5, currentScale.z * 1.5) },
             { frame: 30, value: new BABYLON.Vector3(0.1, 0.1, 0.1) }
         ];
 
         deathAnimation.setKeys(keys);
+        this.mesh.animations = [];
         this.mesh.animations.push(deathAnimation);
 
         this.scene.beginAnimation(this.mesh, 0, 30, false, 1, () => {
-            this.mesh.dispose();
+            if (this.mesh) {
+                this.mesh.dispose();
+                this.mesh = null;
+            }
             this.gameManager.enemyKilled();
         });
     }
@@ -546,7 +629,9 @@ class Bullet {
     checkCollisions() {
         const enemy = this.gameManager.enemy;
         
-        if (!enemy || !enemy.isAlive) return;
+        // Verificaciones de seguridad
+        if (!enemy || !enemy.isAlive || !enemy.mesh) return;
+        if (this.gameManager.gameOver) return;
 
         const distance = BABYLON.Vector3.Distance(
             this.mesh.position,
@@ -554,7 +639,7 @@ class Bullet {
         );
 
         // Radio de colisión más ajustado para balas realistas
-        if (distance < 1.0) {
+        if (distance < 1.5) {
             enemy.takeDamage(this.damage);
             this.shouldDestroy = true;
         }

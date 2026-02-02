@@ -75,6 +75,15 @@
             z-index: 200;
             display: none;
             animation: pulse 1s ease-in-out;
+            text-align: center;
+        }
+
+        #message.lose {
+            color: #f44336;
+        }
+
+        #message.win {
+            color: #4CAF50;
         }
 
         @keyframes pulse {
@@ -97,8 +106,9 @@
     
     <div id="hud">
         <div><strong>🎯 SHOOTER PROTOTYPE</strong></div>
-        <div>Enemigos Eliminados: <span id="score">0</span></div>
-        <div>Salud Enemigo: <span id="enemyHealth">100</span></div>
+        <div>⏱️ Tiempo: <span id="timer">30</span>s</div>
+        <div>🎯 Objetivo: <span id="score">0</span> / 3 eliminaciones</div>
+        <div>❤️ Salud Enemigo: <span id="enemyHealth">100</span></div>
     </div>
 
     <div id="instructions">
